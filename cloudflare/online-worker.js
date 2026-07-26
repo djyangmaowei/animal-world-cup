@@ -177,7 +177,7 @@ export class OnlineRoom {
   }
 
   sockets() {
-    return this.state.getWebSockets();
+    return this.state.getWebSockets().filter((ws) => ws.readyState === 1);
   }
 
   attachment(ws) {

@@ -3,6 +3,7 @@ import { WebSocket } from "ws";
 const base = (process.argv[2] || "http://127.0.0.1:13002").replace(/\/$/, "");
 const wsBase = base.replace(/^http/, "ws");
 const origin = process.env.ONLINE_TEST_ORIGIN || "http://localhost:13000";
+let checkpoint = "startup";
 
 async function create(config) {
   const response = await fetch(`${base}/create`, {
@@ -59,7 +60,7 @@ function connect(room, hello) {
         waiter.timer = setTimeout(() => {
           const index = waiters.indexOf(waiter);
           if (index >= 0) waiters.splice(index, 1);
-          reject(new Error("socket message timeout"));
+          reject(new Error(`socket message timeout at ${checkpoint}`));
         }, timeout);
         waiters.push(waiter);
       });
@@ -73,12 +74,14 @@ const clients = [];
 const extraChecks = [];
 
 try {
+  checkpoint = "missing room rejection";
   const missing = connect("ZZZZZZ", { t: "hello", role: "screen" });
   clients.push(missing);
   await missing.opened;
   const missingError = await missing.waitFor(isType("joinErr"));
   if (missingError.reason !== "no-room") throw new Error("missing room error mismatch");
 
+  checkpoint = "direct room join";
   const direct = await create({
     mode: "direct",
     red: "argentina",
@@ -96,8 +99,10 @@ try {
   const directRoster = await directHost.waitFor((msg) => msg.t === "roster" && msg.roster.screen);
   if (!directRoster.roster.host) throw new Error("direct host missing from roster");
 
+  checkpoint = "direct guest disconnect";
   directGuest.close();
   await directHost.waitFor((msg) => msg.t === "roster" && !msg.roster.screen);
+  checkpoint = "direct guest resume";
   const resumedGuest = connect(direct.room, {
     t: "hello", role: "screen", token: directJoined.token,
   });
@@ -106,6 +111,7 @@ try {
   await resumedGuest.waitFor(isType("joined"));
   await directHost.waitFor((msg) => msg.t === "roster" && msg.roster.screen);
 
+  checkpoint = "direct match start and input";
   directHost.send({ t: "start" });
   await Promise.all([directHost.waitFor(isType("start")), resumedGuest.waitFor(isType("start"))]);
   resumedGuest.send({ t: "input", seq: 1, d: { vx: 0.5, vy: -0.25, pass: true } });
@@ -119,6 +125,7 @@ try {
   resumedGuest.send({ t: "rematchRequest" });
   await directHost.waitFor(isType("rematchRequest"));
 
+  checkpoint = "controller room joins";
   const controllers = await create({ mode: "controllers", red: "england", blue: "france" });
   const padHost = connect(controllers.room, { t: "hello", role: "host", token: controllers.hostToken });
   const padScreen = connect(controllers.room, { t: "hello", role: "screen" });
@@ -137,6 +144,7 @@ try {
     pad1.waitFor(isType("joined")),
   ]);
   await padHost.waitFor((msg) => msg.t === "roster" && msg.roster.screen && msg.roster.pads.length === 2);
+  checkpoint = "controller match start";
   padHost.send({ t: "start" });
   await Promise.all([
     padHost.waitFor(isType("start")),
@@ -144,6 +152,7 @@ try {
     pad0.waitFor(isType("start")),
     pad1.waitFor(isType("start")),
   ]);
+  checkpoint = "controller disconnect and resume";
   pad1.close();
   await padHost.waitFor((msg) => msg.t === "roster" && !msg.roster.pads.some((pad) => pad.slot === 1));
   const resumedPad1 = connect(controllers.room, {
@@ -155,6 +164,7 @@ try {
   if (!resumedPadJoined.started) throw new Error("resumed controller did not receive active match state");
   await padHost.waitFor((msg) => msg.t === "roster" && msg.roster.pads.some((pad) => pad.slot === 1));
 
+  checkpoint = "controller input and match end";
   resumedPad1.send({ t: "input", seq: 1, d: { vx: -1, vy: 0.25, shoot: true } });
   const padInput = await padHost.waitFor((msg) => msg.t === "input" && msg.slot === 1);
   if (padInput.d.vx !== -1 || !padInput.d.shoot) throw new Error("pad input mismatch");

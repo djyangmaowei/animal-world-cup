@@ -58,7 +58,7 @@ async function makePage(name, options = {}) {
 async function createRoom(config) {
   const response = await fetch(`${relayBase}/create`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", origin: webBase },
     body: JSON.stringify({ config }),
   });
   const data = await response.json();
@@ -245,6 +245,15 @@ async function runControllers() {
     pad1.locator(".pad-state--ready").waitFor({ state: "visible", timeout: 20_000 }),
     pad2.locator(".pad-state--ready").waitFor({ state: "visible", timeout: 20_000 }),
   ]);
+  const hostQr = host.locator('.or-pad-qr img[alt="controller QR"]');
+  const guestQr = guest.locator('.or-pad-qr img[alt="controller QR"]');
+  await Promise.all([
+    hostQr.waitFor({ state: "visible", timeout: 20_000 }),
+    guestQr.waitFor({ state: "visible", timeout: 20_000 }),
+  ]);
+  for (const source of [await hostQr.getAttribute("src"), await guestQr.getAttribute("src")]) {
+    if (!source.startsWith("data:image/png")) throw new Error("controller QR image is invalid");
+  }
   await host.waitForFunction(() => !document.querySelector(".or-btn--start")?.disabled, undefined, { timeout: 20_000 });
   const hostLobby = await capture(host, "controllers-lobby-host-p1");
   const guestLobby = await capture(guest, "controllers-lobby-guest-p2");
@@ -284,7 +293,7 @@ async function runControllers() {
 }
 
 try {
-  const direct = await runDirect();
+  const direct = process.env.ONLINE_TEST_CONTROLLERS_ONLY === "1" ? null : await runDirect();
   for (const context of contexts.splice(0)) await context.close();
   const controllers = await runControllers();
   const realErrors = errors.filter((value) => !/Failed to load resource.*404/i.test(value));
