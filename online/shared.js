@@ -70,7 +70,7 @@ export function sanitizeOnlineInput(value = {}) {
 }
 
 export function canStartOnlineRoom(config, roster) {
-  if (!config || !roster || !roster.screen) return false;
+  if (!config || !roster || !roster.host) return false;
   if (config.mode === "direct") return true;
-  return roster.pads.some((pad) => pad.slot === 0) && roster.pads.some((pad) => pad.slot === 1);
+  return roster.pads.some((pad) => pad.slot === 0);
 }

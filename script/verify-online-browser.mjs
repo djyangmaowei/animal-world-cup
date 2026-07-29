@@ -137,6 +137,33 @@ function directState(page, remote) {
   }, remote);
 }
 
+async function runSoloDirect() {
+  const host = await makePage("solo-direct-host");
+  await host.goto(
+    `${webBase}/online?create=direct&red=argentina&blue=portugal&time=4&redForm=2-3-1&blueForm=3-2-1`,
+    { waitUntil: "domcontentloaded", timeout: 30_000 },
+  );
+  const room = await waitRoom(host);
+  await host.waitForFunction(() => !document.querySelector(".or-btn--start")?.disabled, undefined, { timeout: 20_000 });
+  await Promise.all([
+    host.waitForURL(/\/match\?/, { timeout: 30_000 }),
+    host.locator(".or-btn--start").click(),
+  ]);
+  await waitMatch(host);
+  const state = await host.evaluate(() => {
+    const secondUser = window.require("users").list[1];
+    return {
+      secondInputActive: !!window.__touchInput2?.active,
+      secondUserHasTeam: !!secondUser?.team,
+      blueIsAI: !!window.__matchGame?.pitch?.blueTeam?.isAI,
+    };
+  });
+  if (state.secondInputActive || state.secondUserHasTeam || !state.blueIsAI) {
+    throw new Error(`solo opponent is not AI: ${JSON.stringify(state)}`);
+  }
+  return { room, state };
+}
+
 async function runDirect() {
   const host = await makePage("direct-host");
   const guest = await makePage("direct-guest", {
@@ -166,6 +193,7 @@ async function runDirect() {
     { waitUntil: "domcontentloaded", timeout: 30_000 },
   );
   const room = await waitRoom(host);
+  await host.waitForFunction(() => !document.querySelector(".or-btn--start")?.disabled, undefined, { timeout: 20_000 });
   await guest.goto(`${webBase}/online?room=${room}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
   await waitRoom(guest);
   await host.waitForFunction(() => !document.querySelector(".or-btn--start")?.disabled, undefined, { timeout: 20_000 });
@@ -237,14 +265,11 @@ async function runControllers() {
   await host.goto(`${webBase}/online?room=${created.room}&host=1`, { waitUntil: "domcontentloaded" });
   await guest.goto(`${webBase}/online?room=${created.room}`, { waitUntil: "domcontentloaded" });
   await Promise.all([waitRoom(host), waitRoom(guest)]);
-  await Promise.all([
-    pad1.goto(`${webBase}/online-pad?room=${created.room}&slot=0&invite=${encodeURIComponent(created.padInvites[0])}`, { waitUntil: "domcontentloaded" }),
-    pad2.goto(`${webBase}/online-pad?room=${created.room}&slot=1&invite=${encodeURIComponent(created.padInvites[1])}`, { waitUntil: "domcontentloaded" }),
-  ]);
-  await Promise.all([
-    pad1.locator(".pad-state--ready").waitFor({ state: "visible", timeout: 20_000 }),
-    pad2.locator(".pad-state--ready").waitFor({ state: "visible", timeout: 20_000 }),
-  ]);
+  await pad1.goto(`${webBase}/online-pad?room=${created.room}&slot=0&invite=${encodeURIComponent(created.padInvites[0])}`, { waitUntil: "domcontentloaded" });
+  await pad1.locator(".pad-state--ready").waitFor({ state: "visible", timeout: 20_000 });
+  await host.waitForFunction(() => !document.querySelector(".or-btn--start")?.disabled, undefined, { timeout: 20_000 });
+  await pad2.goto(`${webBase}/online-pad?room=${created.room}&slot=1&invite=${encodeURIComponent(created.padInvites[1])}`, { waitUntil: "domcontentloaded" });
+  await pad2.locator(".pad-state--ready").waitFor({ state: "visible", timeout: 20_000 });
   const hostQr = host.locator('.or-pad-qr img[alt="controller QR"]');
   const guestQr = guest.locator('.or-pad-qr img[alt="controller QR"]');
   await Promise.all([
@@ -293,6 +318,8 @@ async function runControllers() {
 }
 
 try {
+  const soloDirect = process.env.ONLINE_TEST_CONTROLLERS_ONLY === "1" ? null : await runSoloDirect();
+  for (const context of contexts.splice(0)) await context.close();
   const direct = process.env.ONLINE_TEST_CONTROLLERS_ONLY === "1" ? null : await runDirect();
   for (const context of contexts.splice(0)) await context.close();
   const controllers = await runControllers();
@@ -301,6 +328,7 @@ try {
   const result = {
     ok: fatalErrors.length === 0,
     artifacts: artifactDir,
+    soloDirect,
     direct,
     controllers,
     browserErrors: realErrors.slice(0, 12),

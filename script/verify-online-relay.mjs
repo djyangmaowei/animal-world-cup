@@ -81,6 +81,44 @@ try {
   const missingError = await missing.waitFor(isType("joinErr"));
   if (missingError.reason !== "no-room") throw new Error("missing room error mismatch");
 
+  checkpoint = "solo direct start";
+  const soloDirect = await create({ mode: "direct", red: "argentina", blue: "portugal" });
+  const soloDirectHost = connect(soloDirect.room, {
+    t: "hello", role: "host", token: soloDirect.hostToken,
+  });
+  clients.push(soloDirectHost);
+  await soloDirectHost.opened;
+  await soloDirectHost.waitFor(isType("hosted"));
+  soloDirectHost.send({ t: "start" });
+  await soloDirectHost.waitFor(isType("start"));
+
+  checkpoint = "solo controller start";
+  const soloControllers = await create({ mode: "controllers", red: "england", blue: "france" });
+  const soloControllerHost = connect(soloControllers.room, {
+    t: "hello", role: "host", token: soloControllers.hostToken,
+  });
+  clients.push(soloControllerHost);
+  await soloControllerHost.opened;
+  await soloControllerHost.waitFor(isType("hosted"));
+  soloControllerHost.send({ t: "start" });
+  const missingP1 = await soloControllerHost.waitFor(isType("startErr"));
+  if (missingP1.reason !== "not-ready") throw new Error("controller room started without P1");
+
+  const soloPad0 = connect(soloControllers.room, {
+    t: "hello", role: "pad", slot: 0, invite: soloControllers.padInvites[0],
+  });
+  clients.push(soloPad0);
+  await soloPad0.opened;
+  await soloPad0.waitFor(isType("joined"));
+  await soloControllerHost.waitFor(
+    (msg) => msg.t === "roster" && msg.roster.pads.some((pad) => pad.slot === 0),
+  );
+  soloControllerHost.send({ t: "start" });
+  await Promise.all([
+    soloControllerHost.waitFor(isType("start")),
+    soloPad0.waitFor(isType("start")),
+  ]);
+
   checkpoint = "direct room join";
   const direct = await create({
     mode: "direct",
@@ -196,6 +234,8 @@ try {
     controllerRoom: controllers.room,
     checks: [
       "missing room terminal error",
+      "solo direct start",
+      "solo controller P1 start",
       "direct host/guest roster",
       "direct guest token resume",
       "direct start and input relay",
